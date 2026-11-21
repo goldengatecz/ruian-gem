@@ -15,6 +15,7 @@ class Ruian
       STANDARD => 'urn:cz:isvs:ruian:schemas:VymennyFormatTypy:v1',
       ADDRESSES => 'urn:cz:isvs:ruian:schemas:VymennyFormatAdresTypy:v1'
     }.freeze
+    HOUSE_TYPES = { '1' => 'č.p.', '2' => 'č.ev.' }.freeze
     MAX_DAYS = 62
     MAX_XML_BYTES = 256 * 1024**2
     Record = Struct.new(:type, :code, :attributes)
@@ -123,7 +124,7 @@ class Ruian
         point = feature.at_xpath("./*[local-name()='Geometrie']/*[local-name()='DefinicniBod']" \
           "//*[local-name()='pos' and namespace-uri()='http://www.opengis.net/gml/3.2']")
         attributes = address_numbers(feature).merge(zip: text(feature, 'Psc'))
-        attributes[:point] = point.text.split.map { |value| Float(value) } if point
+        attributes[:point] = point && point.text.split.map { |value| Float(value) }
         Record.new(:address, code(feature, 'Kod'), attributes)
       when [ADDRESSES, 'Adresy', 'Adresa']
         feature = xml_node(node)
@@ -134,6 +135,7 @@ class Ruian
           city_code: code(feature, 'ObecKod'), city_name: text(feature, 'ObecNazev'),
           county_code: optional_code(feature, 'OkresKod'), part_code: optional_code(feature, 'CastObceKod'),
           part_name: text(feature, 'CastObceNazev'), street_name: text(feature, 'UliceNazev'),
+          mop_name: text(feature, 'MopNazev'), house_type: HOUSE_TYPES.fetch(text(feature, 'TypCislaDomovnihoKod')),
           zip: text(feature, 'PostaKod')
         )
         Record.new(:address, code(feature, 'AdresniMistoKod'), attributes)
@@ -154,6 +156,7 @@ class Ruian
     def removed(feature)
       case text(feature, 'TypPrvkuKod')
       when 'AD' then Record.new(:removed_address, code(feature, 'PrvekId'), {})
+      when 'CO' then Record.new(:removed_city_part, code(feature, 'PrvekId'), {})
       when 'OB' then Record.new(:removed_city, code(feature, 'PrvekId'), {})
       end
     end

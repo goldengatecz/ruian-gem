@@ -28,12 +28,14 @@ using `update!(remove: false)`; both are needed to reuse the download.
 The updaters use rubyzip 3 to extract regular files from the relevant CSV tree
 into a temporary directory, then replace the previous CSV tree. Extraction
 limits are defined in `Ruian::ZipExtraction::LIMITS`. A failed update removes
-the failed archive so the next attempt downloads a fresh copy.
+the failed archive so the next attempt downloads a fresh copy. Updates sharing
+a working directory are serialized with a filesystem lock.
 
 Pass the same `snapshot_date:` to both updaters when importing a monthly release.
 `Ruian::VfrChanges` reads the daily `ST_ZZSZ` and `ST_ZADS` releases and checks
 their predecessor links. `Ruian::InspireAddresses` resolves batches of address
-codes through the ČÚZK WFS when a consumer needs the complete address.
+codes through the ČÚZK WFS. Pass `allow_missing: true` to accept a complete
+WFS result that omits addresses without a definition point.
 
 You can import rows.
 

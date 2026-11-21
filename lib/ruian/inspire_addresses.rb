@@ -18,17 +18,28 @@ class Ruian
       @http = http
     end
 
-    def each_address(codes)
+    def each_address(codes, allow_missing: false)
       codes.each_slice(BATCH_SIZE) do |batch|
         params = { service: 'WFS', version: '2.0.0', request: 'GetFeature', typenames: 'ad:Address',
                    resourceId: batch.map { |code| "AD.#{Integer(code)}" }.join(',') }
         body = +''
         @http.get("#{BASE}?#{URI.encode_www_form(params)}", max_bytes: 2 * 1024**2) { |chunk| body << chunk }
         doc = Nokogiri::XML(body) { |config| config.strict.nonet }
-        features = doc.xpath('/wfs:FeatureCollection/wfs:member/ad:Address', NS).map { |node| address(node) }
+        collection = doc.at_xpath('/wfs:FeatureCollection', NS)
+        raise Error, 'Expected a ČÚZK WFS feature collection' unless collection
+
+        features = collection.xpath('./wfs:member/ad:Address', NS).map { |node| address(node) }
         returned = features.map { |item| item.fetch(:code) }
-        unless returned.sort == batch.sort
-          raise Error, "ČÚZK WFS returned different addresses, missing #{(batch - returned).first(10).join(', ')}"
+        unless (returned - batch).empty? && returned.uniq == returned
+          raise Error, 'Unexpected or duplicate ČÚZK WFS addresses'
+        end
+        if returned.sort != batch.sort
+          # Only a complete GetFeature result can establish that an address is absent.
+          count = returned.size.to_s
+          unless allow_missing && collection['numberMatched'] == count && collection['numberReturned'] == count &&
+              !collection['next']
+            raise Error, "ČÚZK WFS returned different addresses, missing #{(batch - returned).first(10).join(', ')}"
+          end
         end
         features.each { |feature| yield feature }
       end

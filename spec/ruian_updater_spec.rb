@@ -1,4 +1,5 @@
 require 'ruian'
+require 'timeout'
 
 RSpec.describe Ruian::FilesUpdater do
   around do |example|
@@ -13,6 +14,36 @@ RSpec.describe Ruian::FilesUpdater do
   it 'finds the previous month end without Rails' do
     expect(updater.most_recent_file(Time.utc(2024, 3, 1))).to eq('20240229')
     expect(updater.url).to match(%r{\Ahttps://vdp\.cuzk\.cz/vymenny_format/csv/\d{8}_OB_ADR_csv\.zip\z})
+  end
+
+  it 'serializes independent updaters until the CSV is published and retains the shared archive' do
+    Zip::File.open(updater.filepath, create: true) do |zip|
+      zip.get_output_stream('CSV/address.csv') { |output| output.write('address') }
+    end
+    updater.send(:write_manifest)
+    publishing = Queue.new
+    release = Queue.new
+    allow(updater).to receive(:publish_csv).and_wrap_original do |publish, staging|
+      publishing << true
+      release.pop
+      publish.call(staging)
+    end
+
+    Timeout.timeout(5) do
+      first = Thread.new { updater.update!(remove: false) }
+      begin
+        publishing.pop
+        second = Thread.new { described_class.new(@directory).update!(remove: false) }
+        File.open(@directory) { |lock| expect(lock.flock(File::LOCK_EX | File::LOCK_NB)).to be(false) }
+      ensure
+        release << true
+        first.value
+        second&.value
+      end
+    end
+    expect(updater.csv_directory.join('address.csv').read).to eq('address')
+    expect(updater.filepath).to be_file
+    expect(@directory.join('csv.zip.manifest.json')).to be_file
   end
 
   it 'restores the current CSV tree when publishing the extracted tree fails' do

@@ -18,41 +18,47 @@ class Ruian
     end
 
     def update!(remove: true, download_new: false)
-      @update_url = url
-      download if !filepath.exist? || download_new || cached_snapshot_outdated?
-      unpack
-      remove_temp if remove
-    rescue StandardError
-      discard_archive
-      raise
-    ensure
-      @update_url = nil
+      with_directory_lock do
+        @update_url = url
+        download if !filepath.exist? || download_new || cached_snapshot_outdated?
+        unpack
+        remove_temp if remove
+      rescue StandardError
+        discard_archive
+        raise
+      ensure
+        @update_url = nil
+      end
     end
 
     def download
-      uri = trusted_uri!(@update_url || url)
-      puts "Downloading #{uri} to #{filepath}"
-      discard_archive
-      File.open(partial_path, 'wb') { |file| fetch(uri, file) }
-      # A manifest without its archive only causes a fresh download next time.
-      write_manifest(partial_path, source_url: uri.to_s)
-      File.rename(partial_path, filepath)
-    rescue StandardError
-      discard_archive
-      raise
+      with_directory_lock do
+        uri = trusted_uri!(@update_url || url)
+        puts "Downloading #{uri} to #{filepath}"
+        discard_archive
+        File.open(partial_path, 'wb') { |file| fetch(uri, file) }
+        # A manifest without its archive only causes a fresh download next time.
+        write_manifest(partial_path, source_url: uri.to_s)
+        File.rename(partial_path, filepath)
+      rescue StandardError
+        discard_archive
+        raise
+      end
     end
 
     def unpack
-      verify_archive!
-      print 'Extracting...'
-      recover_staging
-      staging = Pathname.new(Dir.mktmpdir(staging_prefix, directory))
-      extract_into(staging)
-      publish_csv(staging)
-      puts 'done'
-    ensure
-      # Preserve the backup if restoring it also failed.
-      FileUtils.rm_rf(staging) if staging && (csv_directory.exist? || !staging.join('previous').exist?)
+      with_directory_lock do
+        verify_archive!
+        print 'Extracting...'
+        recover_staging
+        staging = Pathname.new(Dir.mktmpdir(staging_prefix, directory))
+        extract_into(staging)
+        publish_csv(staging)
+        puts 'done'
+      ensure
+        # Preserve the backup if restoring it also failed.
+        FileUtils.rm_rf(staging) if staging && (csv_directory.exist? || !staging.join('previous').exist?)
+      end
     end
 
     def most_recent_file(at = Time.respond_to?(:current) ? Time.current : Time.now)
@@ -68,13 +74,17 @@ class Ruian
     end
 
     def remove_temp
-      puts "Removing downloaded file #{filepath}"
-      discard_archive
+      with_directory_lock do
+        puts "Removing downloaded file #{filepath}"
+        discard_archive
+      end
     end
 
     def remove_old
-      puts "Removing: #{csv_directory}"
-      FileUtils.rm_rf(csv_directory)
+      with_directory_lock do
+        puts "Removing: #{csv_directory}"
+        FileUtils.rm_rf(csv_directory)
+      end
     end
 
     def fixtures_directory
@@ -94,6 +104,21 @@ class Ruian
     end
 
     private
+
+    # The directory inode survives replacement of the archive and the extracted CSV tree.
+    def with_directory_lock
+      return yield if @lock_owner == Thread.current
+
+      File.open(directory, File::RDONLY) do |lock|
+        lock.flock(File::LOCK_EX)
+        @lock_owner = Thread.current
+        begin
+          yield
+        ensure
+          @lock_owner = nil
+        end
+      end
+    end
 
     def snapshot_stamp
       @snapshot_date ? @snapshot_date.strftime('%Y%m%d') : most_recent_file

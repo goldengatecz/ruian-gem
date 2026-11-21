@@ -22,10 +22,16 @@ RSpec.describe Ruian::VfrChanges do
           </vf:AdresniMisto></vf:AdresniMista>
           <vf:ZaniklePrvky><vf:ZaniklyPrvek>
             <vf:TypPrvkuKod>AD</vf:TypPrvkuKod><vf:PrvekId>81</vf:PrvekId>
+          </vf:ZaniklyPrvek><vf:ZaniklyPrvek>
+            <vf:TypPrvkuKod>CO</vf:TypPrvkuKod><vf:PrvekId>82</vf:PrvekId>
           </vf:ZaniklyPrvek></vf:ZaniklePrvky>
         </vf:Data>
       </vf:VymennyFormat>
     XML
+    serve_zip(name, xml)
+  end
+
+  def serve_zip(name, xml)
     payload = Zip::OutputStream.write_buffer do |zip|
       zip.put_next_entry(name)
       zip.write(xml)
@@ -46,7 +52,30 @@ RSpec.describe Ruian::VfrChanges do
       records.concat(release.records)
     end
     expect(result).to eq('20261118_ST_ZZSZ.xml.zip')
-    expect(records.map { |record| [record.type, record.code] }).to eq([[:address, 80], [:removed_address, 81]])
+    expect(records.map { |record| [record.type, record.code] }).to eq([[:address, 80], [:removed_address, 81], [:removed_city_part, 82]])
+    expect(records.first.attributes.fetch(:point)).to be_nil
+  end
+
+  context 'with a formatted address release' do
+    let(:series) { described_class::ADDRESSES }
+
+    it 'returns the official house number type and optional address components without WFS' do
+      name = '20261118_ST_ZADS.xml'
+      serve_zip(name, <<~XML)
+        <vf:VymennyFormatAdres xmlns:vf="#{header}">
+          <vf:Hlavicka><vf:TypDavky>Prirustek</vf:TypDavky><vf:TypSouboru>ST_ZADS</vf:TypSouboru>
+            <vf:Datum>2026-11-19T00:01:00</vf:Datum><vf:PredchoziSoubor>20261116_ST_ZADS.xml.zip</vf:PredchoziSoubor>
+          </vf:Hlavicka>
+          <vf:Data><vf:Adresy><vf:Adresa>
+            <vf:TypZmeny>UPDATE</vf:TypZmeny><vf:AdresniMistoKod>40194540</vf:AdresniMistoKod>
+            <vf:ObecKod>554804</vf:ObecKod><vf:TypCislaDomovnihoKod>2</vf:TypCislaDomovnihoKod>
+            <vf:CisloDomovni>4324</vf:CisloDomovni><vf:MopNazev>Praha 1</vf:MopNazev>
+          </vf:Adresa></vf:Adresy></vf:Data>
+        </vf:VymennyFormatAdres>
+      XML
+      record = source.fetch(series, base_date + 2).records.fetch(0)
+      expect(record.attributes).to include(house_type: 'č.ev.', house_number: 4324, mop_name: 'Praha 1')
+    end
   end
 
   it 'rejects a missing predecessor without yielding the newer release' do
