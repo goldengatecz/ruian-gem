@@ -3,6 +3,7 @@ require 'nokogiri'
 require 'tempfile'
 require 'zip'
 require 'ruian/cuzk_http'
+require 'ruian/zip_extraction'
 
 class Ruian
   class VfrChanges
@@ -54,12 +55,21 @@ class Ruian
         return unless @http.get(url, missing_ok: true, max_bytes: 64 * 1024**2) { |chunk| archive.write(chunk) }
 
         archive.flush
+        unless Zip::File.count_entries(archive.path) == 1
+          raise Error, "Expected a single ZIP entry for #{name}"
+        end
         Zip::File.open(archive.path) do |zip|
           entry = zip.entries.first
           unless zip.entries.size == 1 && entry.file? && entry.name == name && entry.size <= MAX_XML_BYTES
             raise Error, "Unexpected ZIP contents for #{name}"
           end
-          entry.get_input_stream { |input| read_release(input, name, series, date) }
+          Tempfile.create(['ruian-vfr-', '.xml'], binmode: true) do |xml|
+            size = ZipExtraction.each_chunk(entry) { |chunk| xml.write(chunk) }
+            raise Error, "Incomplete ZIP entry for #{name}" unless size == entry.size
+
+            xml.rewind
+            read_release(xml, name, series, date)
+          end
         end
       end
     end

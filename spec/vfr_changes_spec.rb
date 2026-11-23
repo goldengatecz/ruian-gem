@@ -56,6 +56,25 @@ RSpec.describe Ruian::VfrChanges do
     expect(records.first.attributes.fetch(:point)).to be_nil
   end
 
+  it 'checks the byte budget before parsing any XML' do
+    stub_release(18, 16)
+    # Model a reader returning one byte past its budget using a small in-memory stream.
+    entry = instance_double(Zip::Entry, name: '20261118_ST_ZZSZ.xml', file?: true, size: 3)
+    input = double('chunk reader')
+    expect(input).to receive(:sysread).twice.and_return('abc', 'd')
+    allow(entry).to receive(:get_input_stream).and_yield(input)
+    allow(Zip::File).to receive(:open).and_yield(instance_double(Zip::File, entries: [entry]))
+    expect(source).not_to receive(:read_release)
+    expect { source.fetch(series, base_date + 2) }.to raise_error(Ruian::ZipExtraction::LimitExceeded)
+  end
+
+  it 'checks the entry count before loading the directory' do
+    stub_release(18, 16)
+    allow(Zip::File).to receive(:count_entries).and_return(2)
+    expect(Zip::File).not_to receive(:open)
+    expect { source.fetch(series, base_date + 2) }.to raise_error(described_class::Error, /single ZIP entry/)
+  end
+
   context 'with a formatted address release' do
     let(:series) { described_class::ADDRESSES }
 

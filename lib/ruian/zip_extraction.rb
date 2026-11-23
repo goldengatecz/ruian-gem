@@ -14,6 +14,22 @@ class Ruian
       seconds: 600
     }.freeze
 
+    # Verify the decompressed byte count before handing each chunk to its consumer.
+    def self.each_chunk(entry)
+      size = entry.size
+      written = 0
+      entry.get_input_stream do |input|
+        while (chunk = input.sysread(Zip::Decompressor::CHUNK_SIZE))
+          written += chunk.bytesize
+          if written > size
+            raise LimitExceeded, "RUIAN archive entry #{entry.name} is larger than its declared size"
+          end
+          yield chunk, written
+        end
+      end
+      written
+    end
+
     private
 
     def extract_into(staging)
@@ -61,26 +77,18 @@ class Ruian
 
     def stream(entry, target, allowance, deadline)
       target.dirname.mkpath
-      written = 0
       target.open('wb') do |file|
-        entry.get_input_stream do |input|
-          while (chunk = input.sysread(Zip::Decompressor::CHUNK_SIZE))
-            written += chunk.bytesize
-            if written > entry.size
-              raise LimitExceeded, "RUIAN archive entry #{entry.name} is larger than its declared size"
-            end
-            if written > allowance
-              raise LimitExceeded, "RUIAN archive exceeds compression ratio #{LIMITS[:compression_ratio]}"
-            end
-            if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-              raise LimitExceeded, "RUIAN archive extraction exceeded #{LIMITS[:seconds]} seconds"
-            end
-
-            file.write(chunk)
+        ZipExtraction.each_chunk(entry) do |chunk, written|
+          if written > allowance
+            raise LimitExceeded, "RUIAN archive exceeds compression ratio #{LIMITS[:compression_ratio]}"
           end
+          if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+            raise LimitExceeded, "RUIAN archive extraction exceeded #{LIMITS[:seconds]} seconds"
+          end
+
+          file.write(chunk)
         end
       end
-      written
     end
 
     # Only regular files inside the CSV directory are read by the importer.
