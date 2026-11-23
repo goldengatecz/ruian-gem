@@ -3,6 +3,7 @@ require 'net/http'
 class Ruian
   class CuzkHttp
     class Error < StandardError; end
+    class NotFound < Error; end
 
     VDP_HOSTS = %w[vdp.cuzk.cz vdp.cuzk.gov.cz].freeze
     MAX_REDIRECTS = 3
@@ -45,7 +46,7 @@ class Ruian
                 yield chunk
               end
             when Net::HTTPNotFound
-              raise Error, "RUIAN archive download failed with HTTP 404: #{uri}" unless missing_ok
+              raise NotFound, "RUIAN archive download failed with HTTP 404: #{uri}" unless missing_ok
 
               found = false
             when Net::HTTPRedirection

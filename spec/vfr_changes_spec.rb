@@ -78,6 +78,16 @@ RSpec.describe Ruian::VfrChanges do
     end
   end
 
+  it 'skips confirmed calendar days but still checks the previous release name' do
+    stub_release(18, 16)
+    allow(source).to receive(:fetch).and_call_original
+    expect(source).not_to receive(:fetch).with(series, base_date + 1)
+    args = { snapshot_on: base_date, confirmed_on: base_date + 1, through: base_date + 2 }
+    expect(source.each_release(series, **args, previous: '20261116_ST_ZZSZ.xml.zip') {}).to eq('20261118_ST_ZZSZ.xml.zip')
+    stub_release(18, 17)
+    expect { source.each_release(series, **args, previous: '20261116_ST_ZZSZ.xml.zip') {} }.to raise_error(described_class::Error, /Gap/)
+  end
+
   it 'rejects a missing predecessor without yielding the newer release' do
     stub_release(18, 17)
     expect do

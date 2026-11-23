@@ -16,6 +16,17 @@ RSpec.describe Ruian::FilesUpdater do
     expect(updater.url).to match(%r{\Ahttps://vdp\.cuzk\.cz/vymenny_format/csv/\d{8}_OB_ADR_csv\.zip\z})
   end
 
+  it 'removes the partial download before releasing the lock on Ctrl+C' do
+    allow(updater).to receive(:fetch) do |_, file|
+      file.write('partial')
+      raise Interrupt
+    end
+
+    expect { updater.download }.to raise_error(Interrupt)
+    expect(@directory.children).to be_empty
+    File.open(@directory) { |lock| expect(lock.flock(File::LOCK_EX | File::LOCK_NB)).to eq(0) }
+  end
+
   it 'serializes independent updaters until the CSV is published and retains the shared archive' do
     Zip::File.open(updater.filepath, create: true) do |zip|
       zip.get_output_stream('CSV/address.csv') { |output| output.write('address') }

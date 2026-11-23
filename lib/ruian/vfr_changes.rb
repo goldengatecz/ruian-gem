@@ -25,10 +25,11 @@ class Ruian
       @http = http
     end
 
-    def each_release(series, snapshot_on:, previous:, through:)
+    def each_release(series, snapshot_on:, previous:, through:, confirmed_on: snapshot_on)
       check_series!(series)
       start = previous ? release_date(previous, series) : snapshot_on
       raise Error, "RUIAN #{series} cursor predates the snapshot" if start < snapshot_on
+      start = [start, confirmed_on].max
       raise Error, "RUIAN #{series} backlog exceeds #{MAX_DAYS} days" if (through - start) > MAX_DAYS
 
       (start.next_day..through).each do |date|

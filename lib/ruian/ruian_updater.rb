@@ -17,6 +17,24 @@ class Ruian
       @snapshot_date = snapshot_date
     end
 
+    # A caller can hold the same lock across both updaters and the ensuing CSV read.
+    def self.with_directory_lock(directory)
+      File.open(directory, File::RDONLY) do |lock|
+        stat = lock.stat
+        key = [Process.pid, stat.dev, stat.ino]
+        held = Thread.current[:ruian_directory_locks] ||= {}
+        return yield if held[key]
+
+        lock.flock(File::LOCK_EX)
+        begin
+          held[key] = true
+          yield
+        ensure
+          held.delete(key)
+        end
+      end
+    end
+
     def update!(remove: true, download_new: false)
       with_directory_lock do
         @update_url = url
@@ -43,6 +61,8 @@ class Ruian
       rescue StandardError
         discard_archive
         raise
+      ensure
+        FileUtils.rm_f(partial_path)
       end
     end
 
@@ -105,19 +125,8 @@ class Ruian
 
     private
 
-    # The directory inode survives replacement of the archive and the extracted CSV tree.
-    def with_directory_lock
-      return yield if @lock_owner == Thread.current
-
-      File.open(directory, File::RDONLY) do |lock|
-        lock.flock(File::LOCK_EX)
-        @lock_owner = Thread.current
-        begin
-          yield
-        ensure
-          @lock_owner = nil
-        end
-      end
+    def with_directory_lock(&block)
+      self.class.with_directory_lock(directory, &block)
     end
 
     def snapshot_stamp
